@@ -1378,18 +1378,29 @@ function syncStatusSummary(ss, masterSheet) {
         // =====================================================================
         // BORANG PENERIMAAN PUKAL PPAID
         // =====================================================================
+        function normalizeDistrictName(name) {
+            return String(name || '')
+                .toLowerCase()
+                .replace(/^ppaid\s+/i, '')
+                .replace(/^daerah\s+/i, '')
+                .trim();
+        }
+
         function renderPaidChecklist() {
             const district = document.getElementById('paid-district').value;
+            const normSelectedDist = normalizeDistrictName(district);
             const container = document.getElementById('paid-checklist-container');
             const filtered = records.filter(r => {
-                const matchDist = !district || r.district === district;
-                const canTakeCopy = (r.copyStatus || 'Belum Diambil') === 'Belum Diambil';
-                const canTakeOrig = (r.originalStatus || 'Belum Diambil') === 'Belum Diambil';
-                return matchDist && r.status !== 'Dalam Proses' && (canTakeCopy || canTakeOrig);
+                const normRecDist = normalizeDistrictName(r.district);
+                const matchDist = !normSelectedDist || normRecDist === normSelectedDist || normRecDist.includes(normSelectedDist) || normSelectedDist.includes(normRecDist);
+                const canTakeCopy = (r.copyStatus || 'Belum Diambil').toLowerCase() === 'belum diambil';
+                const canTakeOrig = (r.originalStatus || 'Belum Diambil').toLowerCase() === 'belum diambil';
+                const isNotInProcess = (r.status || '').toLowerCase() !== 'dalam proses';
+                return matchDist && isNotInProcess && (canTakeCopy || canTakeOrig);
             });
 
             if (filtered.length === 0) {
-                container.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">Tiada dokumen sedia diambil bagi pilihan daerah ini.</div>`;
+                container.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">Tiada dokumen sedia diambil bagi pilihan daerah <strong>${district || 'Semua Daerah'}</strong>.<br><span class="text-[11px] text-slate-400 mt-1 block">Semak Lajur E (Daerah) & Lajur H (Status Keseluruhan = Sedia Diambil) di Google Sheets.</span></div>`;
                 updatePaidSelectedCount();
                 return;
             }
@@ -1784,15 +1795,23 @@ function syncStatusSummary(ss, masterSheet) {
         // =====================================================================
         // INTEGRASI GOOGLE SHEETS (DOGET & DOPOST)
         // =====================================================================
-        function updateGoogleSheetBadge() {
+        function updateGoogleSheetBadge(state = 'connected') {
             const dot = document.getElementById('gsheet-dot');
             const text = document.getElementById('gsheet-status-text');
-            if (googleSheetUrl) {
-                dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse';
-                text.textContent = 'Terhubung ke Google Sheets';
-            } else {
+            if (!googleSheetUrl) {
                 dot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
                 text.textContent = 'Mod Storan Tempatan';
+                return;
+            }
+            if (state === 'syncing') {
+                dot.className = 'w-1.5 h-1.5 rounded-full bg-blue-400 animate-ping';
+                text.textContent = 'Menarik Data Google Sheets...';
+            } else if (state === 'error') {
+                dot.className = 'w-1.5 h-1.5 rounded-full bg-red-400';
+                text.textContent = 'Ralat Sambungan (Semak Deploy Apps Script)';
+            } else {
+                dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse';
+                text.textContent = `Terhubung (${records.length} Rekod)`;
             }
         }
 
@@ -1808,23 +1827,96 @@ function syncStatusSummary(ss, masterSheet) {
             }
         }
 
+        function normalizeIncomingRecords(rawRecords) {
+            return rawRecords.map((r, idx) => {
+                // Normalkan status supaya tidak sensitif huruf besar/kecil atau ruang kosong
+                const rawStatus = String(r.status || '').trim().toLowerCase();
+                let cleanStatus = 'Dalam Proses';
+                if (rawStatus === 'sedia diambil' || rawStatus === 'sedia') cleanStatus = 'Sedia Diambil';
+                else if (rawStatus === 'telah diambil' || rawStatus === 'selesai') cleanStatus = 'Telah Diambil';
+                else if (r.status) cleanStatus = String(r.status).trim();
+
+                const rawOrig = String(r.originalStatus || 'Belum Diambil').trim();
+                const rawCopy = String(r.copyStatus || 'Belum Diambil').trim();
+
+                return {
+                    id: String(r.id || `REC-${idx + 1}`).trim(),
+                    name: String(r.name || '').trim(),
+                    category: String(r.category || 'Surau').trim(),
+                    regNo: String(r.regNo || '-').trim(),
+                    district: String(r.district || 'Ipoh').trim(),
+                    docType: String(r.docType || 'Sijil').trim(),
+                    serialNo: String(r.serialNo || '-').trim(),
+                    status: cleanStatus,
+                    originalStatus: rawOrig || 'Belum Diambil',
+                    copyStatus: rawCopy || 'Belum Diambil',
+                    receipt: r.receipt || null
+                };
+            });
+        }
+
+        function fetchViaJsonp(url) {
+            return new Promise((resolve, reject) => {
+                const callbackName = 'gsheetCb_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+                const script = document.createElement('script');
+                const timer = setTimeout(() => {
+                    cleanup();
+                    reject(new Error('Tamat masa sambungan JSONP'));
+                }, 12000);
+
+                function cleanup() {
+                    clearTimeout(timer);
+                    if (window[callbackName]) delete window[callbackName];
+                    if (script.parentNode) script.parentNode.removeChild(script);
+                }
+
+                window[callbackName] = function(data) {
+                    cleanup();
+                    resolve(data);
+                };
+
+                const sep = url.includes('?') ? '&' : '?';
+                script.src = `${url}${sep}callback=${callbackName}&t=${Date.now()}`;
+                script.onerror = () => {
+                    cleanup();
+                    reject(new Error('Skrip Google Apps Script gagal dimuatkan'));
+                };
+                document.body.appendChild(script);
+            });
+        }
+
         async function syncFromGoogleSheets(notify = false) {
             if (!googleSheetUrl) {
                 if (notify) showToast('Sila masukkan URL Web App Google Sheets di tab Tetapan terlebih dahulu.', 'error');
                 return;
             }
-            try {
-                if (notify) showToast('Menyegerak data terkini daripada Google Sheets...', 'info');
-                const separator = googleSheetUrl.includes('?') ? '&' : '?';
-                const freshUrl = `${googleSheetUrl}${separator}t=${Date.now()}`;
+            updateGoogleSheetBadge('syncing');
+            if (notify) showToast('Menyegerak data terkini daripada Google Sheets...', 'info');
 
-                const res = await fetch(freshUrl, {
+            try {
+                const sep = googleSheetUrl.includes('?') ? '&' : '?';
+                const res = await fetch(`${googleSheetUrl}${sep}t=${Date.now()}`, {
                     method: 'GET',
-                    cache: 'no-store',
                     redirect: 'follow'
                 });
-                const data = await res.json();
-                if (data.status === 'success' && Array.isArray(data.records)) {
+
+                if (!res.ok) {
+                    throw new Error(`Status HTTP ${res.status}`);
+                }
+
+                const textResponse = await res.text();
+                let data;
+                try {
+                    data = JSON.parse(textResponse);
+                } catch (parseErr) {
+                    // Jika Google memulangkan halaman log masuk HTML, bermakna akses bukan "Anyone"
+                    if (textResponse.includes('ServiceLogin') || textResponse.includes('accounts.google.com')) {
+                        throw new Error('Akses Google Apps Script disekat. Sila tukar "Who has access" kepada "Anyone".');
+                    }
+                    throw new Error('Format data daripada Google Sheets tidak sah. Sila Deploy New Version.');
+                }
+
+                if (data && data.status === 'success' && Array.isArray(data.records)) {
                     const localSigMap = {};
                     records.forEach(r => {
                         if (r.receipt && r.receipt.signature) {
@@ -1832,33 +1924,24 @@ function syncStatusSummary(ss, masterSheet) {
                         }
                     });
 
-                    records = data.records.map(r => {
+                    records = normalizeIncomingRecords(data.records).map(r => {
                         if (r.receipt && localSigMap[r.id]) {
                             r.receipt.signature = localSigMap[r.id];
                         }
                         return r;
                     });
                     saveState();
+                    updateGoogleSheetBadge('connected');
                     if (notify) showToast(`Berjaya! ${records.length} rekod terkini ditarik dari Google Sheets.`, 'success');
+                } else {
+                    updateGoogleSheetBadge('error');
+                    if (notify) showToast('Respons Google Sheets tidak mengandungi senarai rekod. Sila semak tab Senarai_Induk.', 'error');
                 }
             } catch (err) {
-                // Sandaran JSONP sekiranya disekat polisi CORS pelayar
-                const callbackName = 'gsheetCallback_' + Date.now();
-                window[callbackName] = function(data) {
-                    if (data && data.status === 'success' && Array.isArray(data.records)) {
-                        records = data.records;
-                        saveState();
-                        if (notify) showToast(`Berjaya! ${records.length} rekod ditarik melalui JSONP.`, 'success');
-                    }
-                    delete window[callbackName];
-                };
-                const script = document.createElement('script');
-                const sep = googleSheetUrl.includes('?') ? '&' : '?';
-                script.src = `${googleSheetUrl}${sep}callback=${callbackName}&t=${Date.now()}`;
-                script.onerror = () => {
-                    if (notify) showToast('Gagal menyambung ke Google Sheets. Semak tetapan "Anyone" pada Apps Script.', 'error');
-                };
-                document.body.appendChild(script);
+                updateGoogleSheetBadge('error');
+                if (notify) {
+                    showToast(err.message || 'Gagal menyambung ke Google Sheets.', 'error');
+                }
             }
         }
 
