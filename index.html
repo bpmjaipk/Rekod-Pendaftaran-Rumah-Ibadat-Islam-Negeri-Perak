@@ -772,6 +772,25 @@
     var wRec = wakilMap[recId.toLowerCase()] || wakilMap[recName.toLowerCase()] || (latestReceipt &amp;&amp; latestReceipt.receiverType === 'Wakil Jawatankuasa' ? latestReceipt : null);
     var pRec = ppaidMap[recId.toLowerCase()] || ppaidMap[recName.toLowerCase()] || (latestReceipt &amp;&amp; latestReceipt.receiverType === 'PPAID' ? latestReceipt : null);
 
+    // Segerakkan status berdasarkan rekod log sebenar jika lajur belum dikemas kini
+    if (wRec &amp;&amp; origStatus.toLowerCase() === 'belum diambil') {
+      origStatus = 'Diambil (Wakil)';
+    }
+    if (pRec) {
+      var pChoice = String(pRec.copyChoice || 'Salinan Sahaja');
+      if (pChoice.indexOf('Original') !== -1 &amp;&amp; origStatus.toLowerCase() === 'belum diambil') {
+        origStatus = 'Diambil (PPAID)';
+      }
+      if (pChoice.indexOf('Salinan') !== -1 &amp;&amp; copyStatus.toLowerCase() === 'belum diambil') {
+        copyStatus = 'Diambil (PPAID)';
+      }
+    }
+    if (origStatus.toLowerCase() !== 'belum diambil' &amp;&amp; copyStatus.toLowerCase() !== 'belum diambil') {
+      overallStatus = 'Telah Diambil';
+    } else if (origStatus.toLowerCase() !== 'belum diambil') {
+      overallStatus = 'Telah Diambil';
+    }
+
     records.push({
       id: recId,
       name: recName,
@@ -956,7 +975,17 @@ function upsertMasterRow(sheet, rec) {
       var finalOrig = (origVal !== 'Belum Diambil') ? origVal : (curOrig || 'Belum Diambil');
       var finalCopy = (copyVal !== 'Belum Diambil') ? copyVal : (curCopy || 'Belum Diambil');
 
-      sheet.getRange(rowNum, colOverall + 1).setValue(overallVal);
+      // Kira Status Keseluruhan yang tepat berdasarkan gabungan Original &amp; Salinan
+      var isOrigDone = finalOrig.toLowerCase() !== 'belum diambil';
+      var isCopyDone = finalCopy.toLowerCase() !== 'belum diambil';
+      var finalOverall = overallVal;
+      if (isOrigDone &amp;&amp; isCopyDone) {
+        finalOverall = 'Telah Diambil';
+      } else if (isOrigDone || isCopyDone) {
+        finalOverall = 'Telah Diambil';
+      }
+
+      sheet.getRange(rowNum, colOverall + 1).setValue(finalOverall);
       sheet.getRange(rowNum, colOrig + 1).setValue(finalOrig);
       sheet.getRange(rowNum, colCopy + 1).setValue(finalCopy);
       if (rc.receiverType) sheet.getRange(rowNum, colRecType + 1).setValue(rc.receiverType);
@@ -1681,9 +1710,9 @@ function syncStatusSummary(ss, masterSheet) {
                 if (choice.includes('Original')) rec.originalStatus = 'Diambil (PPAID)';
                 if (choice.includes('Salinan')) rec.copyStatus = 'Diambil (PPAID)';
 
-                const isOrigTaken = (rec.originalStatus || 'Belum Diambil') !== 'Belum Diambil';
-                const isCopyTaken = (rec.copyStatus || 'Belum Diambil') !== 'Belum Diambil';
-                rec.status = (isOrigTaken && isCopyTaken) ? 'Telah Diambil' : (isOrigTaken ? 'Telah Diambil' : 'Sedia Diambil');
+                const isOrigTaken = (rec.originalStatus || 'Belum Diambil').toLowerCase() !== 'belum diambil';
+                const isCopyTaken = (rec.copyStatus || 'Belum Diambil').toLowerCase() !== 'belum diambil';
+                rec.status = (isOrigTaken || isCopyTaken) ? 'Telah Diambil' : 'Sedia Diambil';
                 const ppaidObj = {
                     receiverType: 'PPAID',
                     copyChoice: choice,
@@ -2075,15 +2104,38 @@ function syncStatusSummary(ss, masterSheet) {
 
         function normalizeIncomingRecords(rawRecords) {
             return rawRecords.map((r, idx) => {
-                // Normalkan status supaya tidak sensitif huruf besar/kecil atau ruang kosong
+                const wRec = r.wakilReceipt || (r.receipt && r.receipt.receiverType === 'Wakil Jawatankuasa' ? r.receipt : null);
+                const pRec = r.ppaidReceipt || (r.receipt && r.receipt.receiverType === 'PPAID' ? r.receipt : null);
+
+                let rawOrig = String(r.originalStatus || 'Belum Diambil').trim();
+                let rawCopy = String(r.copyStatus || 'Belum Diambil').trim();
+
+                // Pastikan status Original & Salinan dikemas kini jika rekod penerimaan wujud
+                if (wRec && rawOrig.toLowerCase() === 'belum diambil') {
+                    rawOrig = 'Diambil (Wakil)';
+                }
+                if (pRec) {
+                    const pChoice = String(pRec.copyChoice || 'Salinan Sahaja');
+                    if (pChoice.includes('Original') && rawOrig.toLowerCase() === 'belum diambil') {
+                        rawOrig = 'Diambil (PPAID)';
+                    }
+                    if (pChoice.includes('Salinan') && rawCopy.toLowerCase() === 'belum diambil') {
+                        rawCopy = 'Diambil (PPAID)';
+                    }
+                }
+
+                // Normalkan status induk
                 const rawStatus = String(r.status || '').trim().toLowerCase();
                 let cleanStatus = 'Dalam Proses';
-                if (rawStatus === 'sedia diambil' || rawStatus === 'sedia') cleanStatus = 'Sedia Diambil';
-                else if (rawStatus === 'telah diambil' || rawStatus === 'selesai') cleanStatus = 'Telah Diambil';
-                else if (r.status) cleanStatus = String(r.status).trim();
-
-                const rawOrig = String(r.originalStatus || 'Belum Diambil').trim();
-                const rawCopy = String(r.copyStatus || 'Belum Diambil').trim();
+                if (rawOrig.toLowerCase() !== 'belum diambil' || rawCopy.toLowerCase() !== 'belum diambil') {
+                    cleanStatus = 'Telah Diambil';
+                } else if (rawStatus === 'sedia diambil' || rawStatus === 'sedia') {
+                    cleanStatus = 'Sedia Diambil';
+                } else if (rawStatus === 'telah diambil' || rawStatus === 'selesai') {
+                    cleanStatus = 'Telah Diambil';
+                } else if (r.status) {
+                    cleanStatus = String(r.status).trim();
+                }
 
                 return {
                     id: String(r.id || `REC-${idx + 1}`).trim(),
@@ -2096,8 +2148,8 @@ function syncStatusSummary(ss, masterSheet) {
                     status: cleanStatus,
                     originalStatus: rawOrig || 'Belum Diambil',
                     copyStatus: rawCopy || 'Belum Diambil',
-                    wakilReceipt: r.wakilReceipt || (r.receipt && r.receipt.receiverType === 'Wakil Jawatankuasa' ? r.receipt : null),
-                    ppaidReceipt: r.ppaidReceipt || (r.receipt && r.receipt.receiverType === 'PPAID' ? r.receipt : null),
+                    wakilReceipt: wRec,
+                    ppaidReceipt: pRec,
                     receipt: r.receipt || null
                 };
             });
