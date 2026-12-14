@@ -812,21 +812,34 @@ function setupLogSheet(ss, name, headers) {
 function upsertMasterRow(sheet, rec) {
   var data = sheet.getDataRange().getValues();
   var rc = rec.receipt || {};
+  var targetId = String(rec.id || '').trim().toLowerCase();
+  var targetName = String(rec.name || '').trim().toLowerCase();
+
+  var origVal = String(rec.originalStatus || 'Belum Diambil').trim();
+  var copyVal = String(rec.copyStatus || 'Belum Diambil').trim();
+  var overallVal = String(rec.status || 'Sedia Diambil').trim();
+
   var rowValues = [
     rec.id, rec.name, rec.category, rec.regNo, rec.district,
-    rec.docType || 'Sijil', rec.serialNo, rec.status,
-    rec.originalStatus || 'Belum Diambil', rec.copyStatus || 'Belum Diambil',
+    rec.docType || 'Sijil', rec.serialNo, overallVal,
+    origVal, copyVal,
     rc.receiverType || '', rc.copyChoice || '', rc.receiverName || '',
     rc.receiverIC || '', rc.receiverRole || '', rc.receiverPhone || '',
     rc.date || '', rc.time || '', rc.batchNo || ''
   ];
+
   for (var i = 1; i &lt; data.length; i++) {
-    if (String(data[i][0]).trim() === String(rec.id).trim()) {
+    var rowId = String(data[i][0] || '').trim().toLowerCase();
+    var rowName = String(data[i][1] || '').trim().toLowerCase();
+    if ((targetId &amp;&amp; rowId === targetId) || (targetName &amp;&amp; rowName === targetName)) {
+      if (rowId) rowValues[0] = data[i][0];
       sheet.getRange(i + 1, 1, 1, rowValues.length).setValues([rowValues]);
+      SpreadsheetApp.flush();
       return;
     }
   }
   sheet.appendRow(rowValues);
+  SpreadsheetApp.flush();
 }
 
 function syncStatusSummary(ss, masterSheet) {
