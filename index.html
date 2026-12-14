@@ -713,32 +713,16 @@ function doPost(e) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var masterSheet = setupMasterSheet(ss);
   var payload = JSON.parse(e.postData.contents);
+  var actionType = String(payload.action || '').trim();
 
-  if (payload.action === 'upsert_master') {
+  if (actionType === 'upsert_master') {
     var rec = payload.record;
     upsertMasterRow(masterSheet, rec);
-    return ContentService.createTextOutput(JSON.stringify({ status: 'success' })).setMimeType(ContentService.MimeType.JSON);
-  }
-
-  if (payload.action === 'wakil_receipt') {
-    var wakilSheet = setupLogSheet(ss, 'Rekod_Penerimaan_Wakil', [
-      'Masa Sistem', 'ID Rekod', 'Nama Rumah Ibadat', 'Kategori', 'No Pendaftaran',
-      'Daerah', 'Jenis Dokumen', 'No Siri / Rujukan', 'Naskhah Diambil',
-      'Nama Penerima', 'No KP', 'Jawatan', 'No Telefon', 'Tarikh Terima', 'Masa Terima'
-    ]);
-    var r = payload.record;
-    var rc = r.receipt;
-    wakilSheet.appendRow([
-      new Date(), r.id, r.name, r.category, r.regNo, r.district,
-      r.docType, r.serialNo, 'Original', rc.receiverName, rc.receiverIC,
-      rc.receiverRole, rc.receiverPhone, rc.date, rc.time
-    ]);
-    upsertMasterRow(masterSheet, r);
     syncStatusSummary(ss, masterSheet);
     return ContentService.createTextOutput(JSON.stringify({ status: 'success' })).setMimeType(ContentService.MimeType.JSON);
   }
 
-  if (payload.action === 'ppaid_bulk_receipt') {
+  if (actionType === 'ppaid_bulk_receipt' || payload.batch) {
     var ppaidSheet = setupLogSheet(ss, 'Rekod_Penerimaan_PPAID', [
       'Masa Sistem', 'No Rujukan Kelompok', 'Daerah PPAID', 'Nama Pegawai', 'No KP',
       'Jawatan / Gred', 'No Telefon', 'Tarikh Terima', 'Masa Terima',
@@ -747,13 +731,51 @@ function doPost(e) {
     var b = payload.batch;
     for (var j = 0; j &lt; b.items.length; j++) {
       var item = b.items[j];
+      var choiceStr = String(item.copyChoice || 'Salinan Sahaja').trim();
+
+      if (choiceStr.indexOf('Original') !== -1) {
+        item.originalStatus = 'Diambil (PPAID)';
+      }
+      if (choiceStr.indexOf('Salinan') !== -1) {
+        item.copyStatus = 'Diambil (PPAID)';
+      }
+      if (!item.receipt) item.receipt = {};
+      item.receipt.receiverType = 'PPAID';
+      item.receipt.copyChoice = choiceStr;
+      item.receipt.receiverName = b.officerName;
+      item.receipt.receiverIC = b.officerIC;
+      item.receipt.receiverRole = b.officerRole;
+      item.receipt.receiverPhone = b.officerPhone;
+      item.receipt.date = b.date;
+      item.receipt.time = b.time;
+      item.receipt.batchNo = b.batchNo;
+
       ppaidSheet.appendRow([
         new Date(), b.batchNo, b.district, b.officerName, b.officerIC,
         b.officerRole, b.officerPhone, b.date, b.time,
-        item.id, item.name, item.category, item.docType, item.serialNo, item.copyChoice
+        item.id, item.name, item.category, item.docType, item.serialNo, choiceStr
       ]);
       upsertMasterRow(masterSheet, item);
     }
+    syncStatusSummary(ss, masterSheet);
+    return ContentService.createTextOutput(JSON.stringify({ status: 'success' })).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  if (actionType === 'wakil_receipt') {
+    var wakilSheet = setupLogSheet(ss, 'Rekod_Penerimaan_Wakil', [
+      'Masa Sistem', 'ID Rekod', 'Nama Rumah Ibadat', 'Kategori', 'No Pendaftaran',
+      'Daerah', 'Jenis Dokumen', 'No Siri / Rujukan', 'Naskhah Diambil',
+      'Nama Penerima', 'No KP', 'Jawatan', 'No Telefon', 'Tarikh Terima', 'Masa Terima'
+    ]);
+    var r = payload.record;
+    var rc = r.receipt;
+    r.originalStatus = 'Diambil (Wakil)';
+    wakilSheet.appendRow([
+      new Date(), r.id, r.name, r.category, r.regNo, r.district,
+      r.docType, r.serialNo, 'Original', rc.receiverName, rc.receiverIC,
+      rc.receiverRole, rc.receiverPhone, rc.date, rc.time
+    ]);
+    upsertMasterRow(masterSheet, r);
     syncStatusSummary(ss, masterSheet);
     return ContentService.createTextOutput(JSON.stringify({ status: 'success' })).setMimeType(ContentService.MimeType.JSON);
   }
@@ -1484,7 +1506,9 @@ function syncStatusSummary(ss, masterSheet) {
                 if (choice.includes('Original')) rec.originalStatus = 'Diambil (PPAID)';
                 if (choice.includes('Salinan')) rec.copyStatus = 'Diambil (PPAID)';
 
-                rec.status = (rec.originalStatus !== 'Belum Diambil') ? 'Telah Diambil' : 'Sedia Diambil';
+                const isOrigTaken = (rec.originalStatus || 'Belum Diambil') !== 'Belum Diambil';
+                const isCopyTaken = (rec.copyStatus || 'Belum Diambil') !== 'Belum Diambil';
+                rec.status = (isOrigTaken && isCopyTaken) ? 'Telah Diambil' : (isOrigTaken ? 'Telah Diambil' : 'Sedia Diambil');
                 rec.receipt = {
                     receiverType: 'PPAID',
                     copyChoice: choice,
