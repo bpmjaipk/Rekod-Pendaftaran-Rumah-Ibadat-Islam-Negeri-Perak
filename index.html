@@ -299,11 +299,19 @@
                             </span>
                         </div>
                         
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Pilih Rumah Ibadat (Naskhah Original Sedia Diambil) <span class="text-red-500">*</span></label>
-                            <select id="mosque-select" onchange="onMosqueSelectChange()" required class="w-full rounded-xl border-slate-300 border bg-white px-3.5 py-2.5 text-sm font-medium focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600 outline-none">
-                                <option value="">-- Sila Pilih Masjid / Surau / Musolla --</option>
-                            </select>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-700 mb-1.5">Tapis Mengikut Daerah</label>
+                                <select id="wakil-district-filter" onchange="populateWakilDropdown()" class="w-full rounded-xl border-slate-300 border bg-white px-3.5 py-2.5 text-sm font-medium focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600 outline-none">
+                                    <option value="ALL">-- Semua 18 Daerah --</option>
+                                </select>
+                            </div>
+                            <div class="sm:col-span-2">
+                                <label class="block text-xs font-semibold text-slate-700 mb-1.5">Pilih Rumah Ibadat (Naskhah Original Sedia Diambil) <span class="text-red-500">*</span></label>
+                                <select id="mosque-select" onchange="onMosqueSelectChange()" required class="w-full rounded-xl border-slate-300 border bg-white px-3.5 py-2.5 text-sm font-medium focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600 outline-none">
+                                    <option value="">-- Sila Pilih Masjid / Surau / Musolla --</option>
+                                </select>
+                            </div>
                         </div>
 
                         <!-- Paparan Auto-Isi Maklumat -->
@@ -1311,8 +1319,18 @@ function syncStatusSummary(ss, masterSheet) {
         // =====================================================================
         function populateWakilDropdown() {
             const select = document.getElementById('mosque-select');
+            const distFilterEl = document.getElementById('wakil-district-filter');
+            const selectedDistrict = distFilterEl ? distFilterEl.value : 'ALL';
+            const normSelectedDist = selectedDistrict === 'ALL' ? '' : normalizeDistrictName(selectedDistrict);
             const currentVal = select.value;
-            const available = records.filter(r => r.status === 'Sedia Diambil' && (r.originalStatus || 'Belum Diambil') === 'Belum Diambil');
+
+            const available = records.filter(r => {
+                const isReady = (r.status || '').toLowerCase() === 'sedia diambil' && (r.originalStatus || 'Belum Diambil').toLowerCase() === 'belum diambil';
+                if (!isReady) return false;
+                if (!normSelectedDist) return true;
+                const normRecDist = normalizeDistrictName(r.district);
+                return normRecDist === normSelectedDist || normRecDist.includes(normSelectedDist) || normSelectedDist.includes(normRecDist);
+            });
 
             select.innerHTML = `<option value="">-- Sila Pilih Masjid / Surau / Musolla (${available.length} sedia diambil) --</option>` +
                 available.map(r => `<option value="${r.id}">${r.name} (${r.district} • ${r.docType || 'Sijil'}: ${r.serialNo})</option>`).join('');
@@ -1320,6 +1338,7 @@ function syncStatusSummary(ss, masterSheet) {
             if (available.some(r => r.id === currentVal)) {
                 select.value = currentVal;
             } else {
+                select.value = '';
                 document.getElementById('mosque-details-box').classList.add('hidden');
             }
         }
@@ -1510,9 +1529,13 @@ function syncStatusSummary(ss, masterSheet) {
         function populateDistrictFilter() {
             const filterDist = document.getElementById('filter-district');
             const addDist = document.getElementById('add-district');
-            const optionsHtml = PERAK_DISTRICTS.map(d => `<option value="${d}">${d}</option>`).join('');
+            const wakilDist = document.getElementById('wakil-district-filter');
+            const optionsHtml = PERAK_DISTRICTS.map((d, idx) => `<option value="${d}">${idx + 1}. ${d}</option>`).join('');
             filterDist.innerHTML = `<option value="ALL">Semua 18 Daerah</option>` + optionsHtml;
             addDist.innerHTML = optionsHtml;
+            if (wakilDist) {
+                wakilDist.innerHTML = `<option value="ALL">-- Semua 18 Daerah --</option>` + optionsHtml;
+            }
         }
 
         function suggestDocTypeByCategory() {
