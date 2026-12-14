@@ -666,37 +666,126 @@
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = setupMasterSheet(ss);
   var data = sheet.getDataRange().getValues();
+  var headers = data.length &gt; 0 ? data[0].map(function(h) { return String(h || '').trim().toLowerCase(); }) : [];
   var records = [];
+
+  function findColExactOrPartial(exactList, partialList, fallbackIdx) {
+    for (var c = 0; c &lt; headers.length; c++) {
+      if (exactList.indexOf(headers[c]) !== -1) return c;
+    }
+    for (var c2 = 0; c2 &lt; headers.length; c2++) {
+      for (var k = 0; k &lt; partialList.length; k++) {
+        if (headers[c2].indexOf(partialList[k]) !== -1) return c2;
+      }
+    }
+    return fallbackIdx;
+  }
+
+  var colId = findColExactOrPartial(['id'], ['id'], 0);
+  var colName = findColExactOrPartial(['nama rumah ibadat', 'nama'], ['nama rumah', 'nama'], 1);
+  var colCat = findColExactOrPartial(['kategori'], ['kategori'], 2);
+  var colReg = findColExactOrPartial(['no pendaftaran'], ['pendaftaran'], 3);
+  var colDist = findColExactOrPartial(['daerah'], ['daerah'], 4);
+  var colDoc = findColExactOrPartial(['jenis dokumen'], ['dokumen'], 5);
+  var colSerial = findColExactOrPartial(['no siri / rujukan', 'no siri'], ['siri', 'rujukan'], 6);
+  var colOverall = findColExactOrPartial(['status keseluruhan', 'status'], ['status keseluruhan'], 7);
+  var colOrig = findColExactOrPartial(['status original'], ['original'], 8);
+  var colCopy = findColExactOrPartial(['status salinan'], ['salinan'], 9);
+  var colRecType = findColExactOrPartial(['jenis penerima terkini', 'jenis penerima'], ['jenis penerima'], 10);
+  var colChoice = findColExactOrPartial(['naskhah diambil'], ['naskhah'], 11);
+  var colRecName = findColExactOrPartial(['nama penerima'], ['nama penerima'], 12);
+  var colRecIC = findColExactOrPartial(['no kp'], ['no kp', 'kad pengenalan'], 13);
+  var colRecRole = findColExactOrPartial(['jawatan'], ['jawatan'], 14);
+  var colRecPhone = findColExactOrPartial(['no telefon'], ['telefon'], 15);
+  var colDate = findColExactOrPartial(['tarikh terima'], ['tarikh'], 16);
+  var colTime = findColExactOrPartial(['masa terima'], ['masa'], 17);
+  var colBatch = findColExactOrPartial(['no kelompok ppaid'], ['kelompok'], 18);
+
+  // Baca log berasingan untuk Wakil &amp; PPAID supaya kedua-dua slip sentiasa tersedia
+  var wakilMap = {};
+  var wSheet = ss.getSheetByName('Rekod_Penerimaan_Wakil');
+  if (wSheet) {
+    var wData = wSheet.getDataRange().getValues();
+    for (var w = 1; w &lt; wData.length; w++) {
+      var wr = wData[w];
+      var wKey = String(wr[1] || wr[2] || '').trim().toLowerCase();
+      if (wKey) {
+        wakilMap[wKey] = {
+          receiverType: 'Wakil Jawatankuasa',
+          copyChoice: String(wr[8] || 'Original').trim(),
+          receiverName: String(wr[9] || '').trim(),
+          receiverIC: String(wr[10] || '').trim(),
+          receiverRole: String(wr[11] || '').trim(),
+          receiverPhone: String(wr[12] || '').trim(),
+          date: wr[13] instanceof Date ? Utilities.formatDate(wr[13], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(wr[13] || '').trim(),
+          time: wr[14] instanceof Date ? Utilities.formatDate(wr[14], Session.getScriptTimeZone(), 'HH:mm') : String(wr[14] || '').trim()
+        };
+      }
+    }
+  }
+
+  var ppaidMap = {};
+  var pSheet = ss.getSheetByName('Rekod_Penerimaan_PPAID');
+  if (pSheet) {
+    var pData = pSheet.getDataRange().getValues();
+    for (var p = 1; p &lt; pData.length; p++) {
+      var pr = pData[p];
+      var pKey = String(pr[9] || pr[10] || '').trim().toLowerCase();
+      if (pKey) {
+        ppaidMap[pKey] = {
+          receiverType: 'PPAID',
+          batchNo: String(pr[1] || '').trim(),
+          district: String(pr[2] || '').trim(),
+          receiverName: String(pr[3] || '').trim(),
+          receiverIC: String(pr[4] || '').trim(),
+          receiverRole: String(pr[5] || '').trim(),
+          receiverPhone: String(pr[6] || '').trim(),
+          date: pr[7] instanceof Date ? Utilities.formatDate(pr[7], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(pr[7] || '').trim(),
+          time: pr[8] instanceof Date ? Utilities.formatDate(pr[8], Session.getScriptTimeZone(), 'HH:mm') : String(pr[8] || '').trim(),
+          copyChoice: String(pr[14] || 'Salinan Sahaja').trim()
+        };
+      }
+    }
+  }
 
   for (var i = 1; i &lt; data.length; i++) {
     var row = data[i];
-    if (!row[1] &amp;&amp; !row[0]) continue;
-    var origStatus = String(row[8] || 'Belum Diambil').trim();
-    var copyStatus = String(row[9] || 'Belum Diambil').trim();
-    var overallStatus = String(row[7] || 'Dalam Proses').trim();
+    if (!row[colName] &amp;&amp; !row[colId]) continue;
+    var recId = String(row[colId] || ('REC-' + i)).trim();
+    var recName = String(row[colName] || '').trim();
+    var origStatus = String(row[colOrig] || 'Belum Diambil').trim();
+    var copyStatus = String(row[colCopy] || 'Belum Diambil').trim();
+    var overallStatus = String(row[colOverall] || 'Dalam Proses').trim();
+
+    var latestReceipt = row[colRecName] ? {
+      receiverType: String(row[colRecType] || '').trim(),
+      copyChoice: String(row[colChoice] || 'Original').trim(),
+      receiverName: String(row[colRecName] || '').trim(),
+      receiverIC: String(row[colRecIC] || '').trim(),
+      receiverRole: String(row[colRecRole] || '').trim(),
+      receiverPhone: String(row[colRecPhone] || '').trim(),
+      date: row[colDate] instanceof Date ? Utilities.formatDate(row[colDate], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(row[colDate] || '').trim(),
+      time: row[colTime] instanceof Date ? Utilities.formatDate(row[colTime], Session.getScriptTimeZone(), 'HH:mm') : String(row[colTime] || '').trim(),
+      batchNo: String(row[colBatch] || '').trim()
+    } : null;
+
+    var wRec = wakilMap[recId.toLowerCase()] || wakilMap[recName.toLowerCase()] || (latestReceipt &amp;&amp; latestReceipt.receiverType === 'Wakil Jawatankuasa' ? latestReceipt : null);
+    var pRec = ppaidMap[recId.toLowerCase()] || ppaidMap[recName.toLowerCase()] || (latestReceipt &amp;&amp; latestReceipt.receiverType === 'PPAID' ? latestReceipt : null);
 
     records.push({
-      id: String(row[0] || ('REC-' + i)).trim(),
-      name: String(row[1] || '').trim(),
-      category: String(row[2] || 'Surau').trim(),
-      regNo: String(row[3] || '').trim(),
-      district: String(row[4] || '').trim(),
-      docType: String(row[5] || 'Sijil').trim(),
-      serialNo: String(row[6] || '').trim(),
+      id: recId,
+      name: recName,
+      category: String(row[colCat] || 'Surau').trim(),
+      regNo: String(row[colReg] || '').trim(),
+      district: String(row[colDist] || '').trim(),
+      docType: String(row[colDoc] || 'Sijil').trim(),
+      serialNo: String(row[colSerial] || '').trim(),
       status: overallStatus,
       originalStatus: origStatus,
       copyStatus: copyStatus,
-      receipt: row[10] ? {
-        receiverType: String(row[10] || '').trim(),
-        copyChoice: String(row[11] || 'Original').trim(),
-        receiverName: String(row[12] || '').trim(),
-        receiverIC: String(row[13] || '').trim(),
-        receiverRole: String(row[14] || '').trim(),
-        receiverPhone: String(row[15] || '').trim(),
-        date: row[16] instanceof Date ? Utilities.formatDate(row[16], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(row[16] || '').trim(),
-        time: row[17] instanceof Date ? Utilities.formatDate(row[17], Session.getScriptTimeZone(), 'HH:mm') : String(row[17] || '').trim(),
-        batchNo: String(row[18] || '').trim()
-      } : null
+      wakilReceipt: wRec,
+      ppaidReceipt: pRec,
+      receipt: latestReceipt
     });
   }
 
@@ -768,8 +857,9 @@ function doPost(e) {
       'Nama Penerima', 'No KP', 'Jawatan', 'No Telefon', 'Tarikh Terima', 'Masa Terima'
     ]);
     var r = payload.record;
-    var rc = r.receipt;
+    var rc = r.wakilReceipt || r.receipt || {};
     r.originalStatus = 'Diambil (Wakil)';
+    r.receipt = rc;
     wakilSheet.appendRow([
       new Date(), r.id, r.name, r.category, r.regNo, r.district,
       r.docType, r.serialNo, 'Original', rc.receiverName, rc.receiverIC,
@@ -820,34 +910,37 @@ function upsertMasterRow(sheet, rec) {
   var copyVal = String(rec.copyStatus || 'Belum Diambil').trim();
   var overallVal = String(rec.status || 'Sedia Diambil').trim();
 
-  function findCol(keywords, fallbackIdx) {
+  function findCol(exactList, partialList, fallbackIdx) {
     for (var c = 0; c &lt; headers.length; c++) {
-      for (var k = 0; k &lt; keywords.length; k++) {
-        if (headers[c].indexOf(keywords[k]) !== -1) return c;
+      if (exactList.indexOf(headers[c]) !== -1) return c;
+    }
+    for (var c2 = 0; c2 &lt; headers.length; c2++) {
+      for (var k = 0; k &lt; partialList.length; k++) {
+        if (headers[c2].indexOf(partialList[k]) !== -1) return c2;
       }
     }
     return fallbackIdx;
   }
 
-  var colId = findCol(['id'], 0);
-  var colName = findCol(['nama rumah', 'nama masjid', 'nama'], 1);
-  var colCat = findCol(['kategori'], 2);
-  var colReg = findCol(['no pendaftaran', 'pendaftaran'], 3);
-  var colDist = findCol(['daerah'], 4);
-  var colDoc = findCol(['jenis dokumen', 'dokumen'], 5);
-  var colSerial = findCol(['no siri', 'rujukan'], 6);
-  var colOverall = findCol(['status keseluruhan', 'status induk', 'status'], 7);
-  var colOrig = findCol(['status original', 'original'], 8);
-  var colCopy = findCol(['status salinan', 'salinan'], 9);
-  var colRecType = findCol(['jenis penerima'], 10);
-  var colChoice = findCol(['naskhah diambil', 'naskhah'], 11);
-  var colRecName = findCol(['nama penerima'], 12);
-  var colRecIC = findCol(['no kp', 'kad pengenalan'], 13);
-  var colRecRole = findCol(['jawatan'], 14);
-  var colRecPhone = findCol(['telefon'], 15);
-  var colDate = findCol(['tarikh'], 16);
-  var colTime = findCol(['masa'], 17);
-  var colBatch = findCol(['kelompok', 'batch'], 18);
+  var colId = findCol(['id'], ['id'], 0);
+  var colName = findCol(['nama rumah ibadat', 'nama'], ['nama rumah', 'nama'], 1);
+  var colCat = findCol(['kategori'], ['kategori'], 2);
+  var colReg = findCol(['no pendaftaran'], ['pendaftaran'], 3);
+  var colDist = findCol(['daerah'], ['daerah'], 4);
+  var colDoc = findCol(['jenis dokumen'], ['dokumen'], 5);
+  var colSerial = findCol(['no siri / rujukan', 'no siri'], ['siri', 'rujukan'], 6);
+  var colOverall = findCol(['status keseluruhan', 'status'], ['status keseluruhan'], 7);
+  var colOrig = findCol(['status original'], ['original'], 8);
+  var colCopy = findCol(['status salinan'], ['salinan'], 9);
+  var colRecType = findCol(['jenis penerima terkini', 'jenis penerima'], ['jenis penerima'], 10);
+  var colChoice = findCol(['naskhah diambil'], ['naskhah'], 11);
+  var colRecName = findCol(['nama penerima'], ['nama penerima'], 12);
+  var colRecIC = findCol(['no kp'], ['no kp', 'kad pengenalan'], 13);
+  var colRecRole = findCol(['jawatan'], ['jawatan'], 14);
+  var colRecPhone = findCol(['no telefon'], ['telefon'], 15);
+  var colDate = findCol(['tarikh terima'], ['tarikh'], 16);
+  var colTime = findCol(['masa terima'], ['masa'], 17);
+  var colBatch = findCol(['no kelompok ppaid'], ['kelompok'], 18);
 
   var maxCols = Math.max(headers.length, 19);
 
@@ -855,22 +948,27 @@ function upsertMasterRow(sheet, rec) {
     var rowId = String(data[i][colId] || '').trim().toLowerCase();
     var rowName = String(data[i][colName] || '').replace(/\s+/g, ' ').trim().toLowerCase();
     if ((targetId &amp;&amp; rowId === targetId) || (targetName &amp;&amp; rowName === targetName)) {
-      var existingRow = data[i].slice();
-      while (existingRow.length &lt; maxCols) existingRow.push('');
-      existingRow[colOverall] = overallVal;
-      existingRow[colOrig] = origVal;
-      existingRow[colCopy] = copyVal;
-      existingRow[colRecType] = rc.receiverType || existingRow[colRecType];
-      existingRow[colChoice] = rc.copyChoice || existingRow[colChoice];
-      existingRow[colRecName] = rc.receiverName || existingRow[colRecName];
-      existingRow[colRecIC] = rc.receiverIC || existingRow[colRecIC];
-      existingRow[colRecRole] = rc.receiverRole || existingRow[colRecRole];
-      existingRow[colRecPhone] = rc.receiverPhone || existingRow[colRecPhone];
-      existingRow[colDate] = rc.date || existingRow[colDate];
-      existingRow[colTime] = rc.time || existingRow[colTime];
-      existingRow[colBatch] = rc.batchNo || existingRow[colBatch];
+      var rowNum = i + 1;
+      var curOrig = String(data[i][colOrig] || '').trim();
+      var curCopy = String(data[i][colCopy] || '').trim();
 
-      sheet.getRange(i + 1, 1, 1, existingRow.length).setValues([existingRow]);
+      // Kekalkan status lama jika sudah diambil sebelum ini
+      var finalOrig = (origVal !== 'Belum Diambil') ? origVal : (curOrig || 'Belum Diambil');
+      var finalCopy = (copyVal !== 'Belum Diambil') ? copyVal : (curCopy || 'Belum Diambil');
+
+      sheet.getRange(rowNum, colOverall + 1).setValue(overallVal);
+      sheet.getRange(rowNum, colOrig + 1).setValue(finalOrig);
+      sheet.getRange(rowNum, colCopy + 1).setValue(finalCopy);
+      if (rc.receiverType) sheet.getRange(rowNum, colRecType + 1).setValue(rc.receiverType);
+      if (rc.copyChoice) sheet.getRange(rowNum, colChoice + 1).setValue(rc.copyChoice);
+      if (rc.receiverName) sheet.getRange(rowNum, colRecName + 1).setValue(rc.receiverName);
+      if (rc.receiverIC) sheet.getRange(rowNum, colRecIC + 1).setValue(rc.receiverIC);
+      if (rc.receiverRole) sheet.getRange(rowNum, colRecRole + 1).setValue(rc.receiverRole);
+      if (rc.receiverPhone) sheet.getRange(rowNum, colRecPhone + 1).setValue(rc.receiverPhone);
+      if (rc.date) sheet.getRange(rowNum, colDate + 1).setValue(rc.date);
+      if (rc.time) sheet.getRange(rowNum, colTime + 1).setValue(rc.time);
+      if (rc.batchNo) sheet.getRange(rowNum, colBatch + 1).setValue(rc.batchNo);
+
       SpreadsheetApp.flush();
       return;
     }
@@ -1272,9 +1370,9 @@ function syncStatusSummary(ss, masterSheet) {
             }).join('');
 
             // Kaedah Serahan
-            const takenRecords = records.filter(r => r.receipt);
-            const wakilCount = takenRecords.filter(r => r.receipt.receiverType === 'Wakil Jawatankuasa').length;
-            const ppaidCount = takenRecords.filter(r => r.receipt.receiverType === 'PPAID').length;
+            const takenRecords = records.filter(r => r.wakilReceipt || r.ppaidReceipt || r.receipt);
+            const wakilCount = records.filter(r => r.wakilReceipt || (r.receipt && r.receipt.receiverType === 'Wakil Jawatankuasa')).length;
+            const ppaidCount = records.filter(r => r.ppaidReceipt || (r.receipt && r.receipt.receiverType === 'PPAID')).length;
             const methodTotal = wakilCount + ppaidCount;
             const wakilPct = methodTotal > 0 ? Math.round((wakilCount / methodTotal) * 100) : 0;
             const ppaidPct = methodTotal > 0 ? Math.round((ppaidCount / methodTotal) * 100) : 0;
@@ -1303,25 +1401,28 @@ function syncStatusSummary(ss, masterSheet) {
             if (recentList.length === 0) {
                 recentTbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-400">Belum ada rekod penerimaan direkodkan.</td></tr>`;
             } else {
-                recentTbody.innerHTML = recentList.map(r => `
+                recentTbody.innerHTML = recentList.map(r => {
+                    const activeRc = r.receipt || r.wakilReceipt || r.ppaidReceipt;
+                    const wRec = r.wakilReceipt || (r.receipt && r.receipt.receiverType === 'Wakil Jawatankuasa' ? r.receipt : null);
+                    const pRec = r.ppaidReceipt || (r.receipt && r.receipt.receiverType === 'PPAID' ? r.receipt : null);
+                    return `
                     <tr class="hover:bg-slate-50">
-                        <td class="py-3 px-4 font-mono text-slate-600">${r.receipt.date || '-'}<br><span class="text-[10px] text-slate-400">${r.receipt.time || ''}</span></td>
+                        <td class="py-3 px-4 font-mono text-slate-600">${activeRc.date || '-'}<br><span class="text-[10px] text-slate-400">${activeRc.time || ''}</span></td>
                         <td class="py-3 px-4 font-bold text-slate-800">${r.name}<br><span class="text-[10px] font-normal text-slate-500">${r.district} • ${r.category}</span></td>
                         <td class="py-3 px-4">
                             <span class="px-2 py-0.5 rounded text-[10px] font-bold ${r.docType === 'Surat' ? 'bg-purple-100 text-purple-800' : 'bg-emerald-100 text-emerald-800'}">${r.docType || 'Sijil'}</span>
                             <span class="ml-1 font-mono text-[11px] text-slate-600">${r.serialNo}</span>
                         </td>
-                        <td class="py-3 px-4">
-                            <span class="font-semibold text-slate-800">${r.receipt.receiverName}</span><br>
-                            <span class="text-[10px] text-slate-500">${r.receipt.receiverType} (${r.receipt.copyChoice || 'Original'})</span>
+                        <td class="py-3 px-4 space-y-1">
+                            ${wRec ? `<div class="text-[11px]"><span class="font-bold text-emerald-800">Wakil:</span> ${wRec.receiverName} <span class="text-slate-400">(Original)</span></div>` : ''}
+                            ${pRec ? `<div class="text-[11px]"><span class="font-bold text-blue-800">PPAID:</span> ${pRec.receiverName} <span class="text-slate-400">(${pRec.copyChoice || 'Salinan'})</span></div>` : ''}
                         </td>
-                        <td class="py-3 px-4 text-right">
-                            <button onclick="viewIndividualSlip('${r.id}')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold rounded-lg border border-emerald-200">
-                                <i class="fa-solid fa-receipt mr-1"></i> Slip
-                            </button>
+                        <td class="py-3 px-4 text-right whitespace-nowrap space-x-1">
+                            ${wRec ? `<button onclick="viewIndividualSlip('${r.id}', 'wakil')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold rounded-lg border border-emerald-200"><i class="fa-solid fa-receipt mr-1"></i>Slip Wakil</button>` : ''}
+                            ${pRec ? `<button onclick="viewIndividualSlip('${r.id}', 'ppaid')" class="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold rounded-lg border border-blue-200"><i class="fa-solid fa-receipt mr-1"></i>Slip PPAID</button>` : ''}
                         </td>
                     </tr>
-                `).join('');
+                `}).join('');
             }
         }
 
@@ -1462,9 +1563,7 @@ function syncStatusSummary(ss, masterSheet) {
             if (!wakilPad.hasSigned) return showToast('Sila turunkan tandatangan digital sebelum menghantar.', 'error');
 
             const signatureData = wakilPad.canvas.toDataURL('image/png');
-            rec.originalStatus = 'Diambil (Wakil)';
-            rec.status = (rec.copyStatus && rec.copyStatus !== 'Belum Diambil') ? 'Telah Diambil' : 'Telah Diambil';
-            rec.receipt = {
+            const wakilObj = {
                 receiverType: 'Wakil Jawatankuasa',
                 copyChoice: 'Original',
                 receiverName: document.getElementById('receiver-name').value.trim().toUpperCase(),
@@ -1475,10 +1574,14 @@ function syncStatusSummary(ss, masterSheet) {
                 time: document.getElementById('receive-time').value,
                 signature: signatureData
             };
+            rec.originalStatus = 'Diambil (Wakil)';
+            rec.status = 'Telah Diambil';
+            rec.wakilReceipt = wakilObj;
+            rec.receipt = wakilObj;
 
             saveState();
             showToast(`Penerimaan naskhah Original untuk ${rec.name} berjaya disahkan!`, 'success');
-            viewIndividualSlip(rec.id);
+            viewIndividualSlip(rec.id, 'wakil');
 
             await postToGoogleSheets({ action: 'wakil_receipt', record: rec });
 
@@ -1581,7 +1684,7 @@ function syncStatusSummary(ss, masterSheet) {
                 const isOrigTaken = (rec.originalStatus || 'Belum Diambil') !== 'Belum Diambil';
                 const isCopyTaken = (rec.copyStatus || 'Belum Diambil') !== 'Belum Diambil';
                 rec.status = (isOrigTaken && isCopyTaken) ? 'Telah Diambil' : (isOrigTaken ? 'Telah Diambil' : 'Sedia Diambil');
-                rec.receipt = {
+                const ppaidObj = {
                     receiverType: 'PPAID',
                     copyChoice: choice,
                     receiverName: officerName,
@@ -1593,6 +1696,8 @@ function syncStatusSummary(ss, masterSheet) {
                     batchNo: batchNo,
                     signature: signatureData
                 };
+                rec.ppaidReceipt = ppaidObj;
+                rec.receipt = ppaidObj;
                 batchItems.push({ ...rec, copyChoice: choice });
             });
 
@@ -1775,6 +1880,9 @@ function syncStatusSummary(ss, masterSheet) {
                     ? `<span class="px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-bold">Salinan: ${r.copyStatus}</span>`
                     : `<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">Salinan: Sedia</span>`;
 
+                const wRec = r.wakilReceipt || (r.receipt && r.receipt.receiverType === 'Wakil Jawatankuasa' ? r.receipt : null);
+                const pRec = r.ppaidReceipt || (r.receipt && r.receipt.receiverType === 'PPAID' ? r.receipt : null);
+
                 return `
                     <tr class="hover:bg-slate-50/80">
                         <td class="py-3.5 px-4">
@@ -1790,17 +1898,30 @@ function syncStatusSummary(ss, masterSheet) {
                             <div class="flex flex-wrap gap-1">${origBadge} ${copyBadge}</div>
                             <p class="text-[10px] text-slate-400">Status Induk: <strong>${r.status}</strong></p>
                         </td>
-                        <td class="py-3.5 px-4">
-                            ${r.receipt ? `
-                                <p class="font-bold text-slate-800">${r.receipt.receiverName}</p>
-                                <p class="text-[11px] text-slate-500">${r.receipt.receiverType} (${r.receipt.copyChoice || 'Original'})</p>
-                                <p class="text-[10px] font-mono text-slate-400">${r.receipt.date} ${r.receipt.time || ''}</p>
-                            ` : `<span class="text-slate-400 italic">Belum dituntut</span>`}
+                        <td class="py-3.5 px-4 space-y-1.5">
+                            ${wRec ? `
+                                <div class="bg-emerald-50/70 border border-emerald-200/80 rounded-lg px-2 py-1">
+                                    <p class="font-bold text-emerald-900 text-[11px]"><i class="fa-solid fa-user-check mr-1"></i>${wRec.receiverName}</p>
+                                    <p class="text-[10px] text-emerald-700">Wakil (${wRec.copyChoice || 'Original'}) • ${wRec.date}</p>
+                                </div>
+                            ` : ''}
+                            ${pRec ? `
+                                <div class="bg-blue-50/70 border border-blue-200/80 rounded-lg px-2 py-1">
+                                    <p class="font-bold text-blue-900 text-[11px]"><i class="fa-solid fa-building-shield mr-1"></i>${pRec.receiverName}</p>
+                                    <p class="text-[10px] text-blue-700">PPAID (${pRec.copyChoice || 'Salinan'}) • ${pRec.date}</p>
+                                </div>
+                            ` : ''}
+                            ${(!wRec && !pRec) ? `<span class="text-slate-400 italic">Belum dituntut</span>` : ''}
                         </td>
                         <td class="py-3.5 px-4 text-right whitespace-nowrap space-x-1">
-                            ${r.receipt ? `
-                                <button onclick="viewIndividualSlip('${r.id}')" class="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg font-semibold">
-                                    <i class="fa-solid fa-receipt"></i> Slip
+                            ${wRec ? `
+                                <button onclick="viewIndividualSlip('${r.id}', 'wakil')" class="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg font-semibold" title="Lihat Slip Wakil">
+                                    <i class="fa-solid fa-receipt"></i> Wakil
+                                </button>
+                            ` : ''}
+                            ${pRec ? `
+                                <button onclick="viewIndividualSlip('${r.id}', 'ppaid')" class="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg font-semibold" title="Lihat Slip PPAID">
+                                    <i class="fa-solid fa-receipt"></i> PPAID
                                 </button>
                             ` : ''}
                             <button onclick="deleteRecord('${r.id}')" class="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg" title="Padam">
@@ -1839,10 +1960,16 @@ function syncStatusSummary(ss, masterSheet) {
         // =====================================================================
         // PAPARAN SLIP AKUAN RASMI
         // =====================================================================
-        function viewIndividualSlip(id) {
+        function viewIndividualSlip(id, type = 'auto') {
             const r = records.find(item => item.id === id);
-            if (!r || !r.receipt) return;
-            const rc = r.receipt;
+            if (!r) return;
+            const wRec = r.wakilReceipt || (r.receipt && r.receipt.receiverType === 'Wakil Jawatankuasa' ? r.receipt : null);
+            const pRec = r.ppaidReceipt || (r.receipt && r.receipt.receiverType === 'PPAID' ? r.receipt : null);
+            let rc = null;
+            if (type === 'wakil') rc = wRec || r.receipt;
+            else if (type === 'ppaid') rc = pRec || r.receipt;
+            else rc = r.receipt || wRec || pRec;
+            if (!rc) return;
             const body = document.getElementById('slip-body-content');
 
             body.innerHTML = `
@@ -1969,6 +2096,8 @@ function syncStatusSummary(ss, masterSheet) {
                     status: cleanStatus,
                     originalStatus: rawOrig || 'Belum Diambil',
                     copyStatus: rawCopy || 'Belum Diambil',
+                    wakilReceipt: r.wakilReceipt || (r.receipt && r.receipt.receiverType === 'Wakil Jawatankuasa' ? r.receipt : null),
+                    ppaidReceipt: r.ppaidReceipt || (r.receipt && r.receipt.receiverType === 'PPAID' ? r.receipt : null),
                     receipt: r.receipt || null
                 };
             });
@@ -2038,14 +2167,19 @@ function syncStatusSummary(ss, masterSheet) {
                 if (data && data.status === 'success' && Array.isArray(data.records)) {
                     const localSigMap = {};
                     records.forEach(r => {
-                        if (r.receipt && r.receipt.signature) {
-                            localSigMap[r.id] = r.receipt.signature;
-                        }
+                        localSigMap[r.id] = {
+                            main: r.receipt && r.receipt.signature ? r.receipt.signature : null,
+                            wakil: r.wakilReceipt && r.wakilReceipt.signature ? r.wakilReceipt.signature : null,
+                            ppaid: r.ppaidReceipt && r.ppaidReceipt.signature ? r.ppaidReceipt.signature : null
+                        };
                     });
 
                     records = normalizeIncomingRecords(data.records).map(r => {
-                        if (r.receipt && localSigMap[r.id]) {
-                            r.receipt.signature = localSigMap[r.id];
+                        const sigs = localSigMap[r.id];
+                        if (sigs) {
+                            if (r.receipt && sigs.main) r.receipt.signature = sigs.main;
+                            if (r.wakilReceipt && sigs.wakil) r.wakilReceipt.signature = sigs.wakil;
+                            if (r.ppaidReceipt && sigs.ppaid) r.ppaidReceipt.signature = sigs.ppaid;
                         }
                         return r;
                     });
